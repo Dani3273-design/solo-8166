@@ -14,12 +14,16 @@
     let coreLight, ambientLight;
     let raycaster, mouse;
 
+    // 核心自转轴方向（倾斜30度后的Y轴）
+    // rotation.x = π/6 (30度) 后的Y轴方向：(0, cosπ/6, sinπ/6) = (0, √3/2, 0.5)
+    const coreAxisDirection = new THREE.Vector3(0, Math.cos(Math.PI/6), Math.sin(Math.PI/6)).normalize();
+
     // 保存原始材质属性
-    let originalCoreEmissive = new THREE.Color(0x553311);
-    let originalCoreEmissiveIntensity = 0.6;
+    let originalCoreEmissive = new THREE.Color(0xaa6633);
+    let originalCoreEmissiveIntensity = 2.0;
     let originalCoreLightIntensity = 3.0;
-    let originalAsteroidEmissive = new THREE.Color(0x2a1a10);
-    let originalAsteroidEmissiveIntensity = 0.4;
+    let originalAsteroidEmissive = new THREE.Color(0x4a3525);
+    let originalAsteroidEmissiveIntensity = 0.3;
 
     // 标签数据
     const labels = {
@@ -29,7 +33,7 @@
         },
         asteroid: {
             title: "太空陨石",
-            description: "这颗陨石是标准的12面体，完全闭合不漏光。体积约为中央核心的1/9（缩小后的1/3），呈现出深褐色的表面。它以核心自转速度2倍的速度围绕中央核心公转，公转轨迹垂直于核心的自转轴。陨石表面受到核心光照的影响，面向核心的一面明亮，背面则呈现浅褐色。"
+            description: "这颗陨石是标准的12面体（十二面体），添加了轻微的非对称变形（0.97-1.03倍），完全闭合不漏光。它是完全闭合的柏拉图立体，不会漏光。体积约为中央核心的1/27（半径为核心的1/3），呈现出深褐色的表面。它以核心自转速度2倍的速度围绕中央核心公转，公转轨迹严格垂直于核心的自转轴。陨石表面受到核心光照的影响，面向核心的一面明亮，背面则呈现较浅的深褐色。"
         }
     };
 
@@ -87,14 +91,19 @@
 
     // 创建光源
     function createLights() {
-        // 环境光（调低，让核心光照更明显）
-        ambientLight = new THREE.AmbientLight(0x111122, 0.3);
+        // 环境光（调低，让核心光照成为主要光源）
+        ambientLight = new THREE.AmbientLight(0x111122, 0.1);
         scene.add(ambientLight);
 
-        // 中央核心的点光源（模拟核心发光，增强亮度）
-        coreLight = new THREE.PointLight(0xffcc88, 3.0, 30);
+        // 中央核心的主点光源（照亮陨石，亮度适中）
+        coreLight = new THREE.PointLight(0xffddaa, 3.0, 25);
         coreLight.position.set(0, 0, 0);
         scene.add(coreLight);
+
+        // 添加额外的点光源（用于核心自发光效果）
+        const light1 = new THREE.PointLight(0xffcc88, 2.0, 15);
+        light1.position.set(0, 0, 0);
+        scene.add(light1);
     }
 
     // 创建中央核心（木星样式）
@@ -111,13 +120,13 @@
         // 创建球体几何（使用更高分段数以获得更好的视觉效果）
         const geometry = new THREE.SphereGeometry(sphereRadius, 64, 64);
 
-        // 创建材质（增强发光效果）
+        // 创建材质（大幅增强发光效果，确保核心亮度 >= 陨石亮面）
         const material = new THREE.MeshStandardMaterial({
             map: texture,
-            roughness: 0.7,
-            metalness: 0.1,
-            emissive: 0x553311,
-            emissiveIntensity: 0.6,
+            roughness: 0.4,
+            metalness: 0.0,
+            emissive: 0xaa6633,  // 更亮的橙色自发光
+            emissiveIntensity: 2.0,  // 大幅增强自发光强度
             emissiveMap: texture
         });
 
@@ -229,40 +238,65 @@
         return texture;
     }
 
-    // 创建陨石（标准12面体，完全闭合）
+    // 创建陨石（12面体，非对称，但完全闭合）
     function createAsteroid() {
-        // 计算陨石大小：当前尺寸的1/3（半径缩小为1/3）
+        // 计算陨石大小：核心体积的1/27（半径为核心的1/3）
         const coreRadius = corePlanet.geometry.parameters.radius;
-        // 原来的陨石是核心体积的1/3，现在要改为目前的1/3
-        // 所以最终是核心体积的 1/3 * 1/3 = 1/9
-        // 体积比 = (R2/R1)^3 = 1/9 → R2 = R1 * (1/9)^(1/3) ≈ R1 * 0.48
-        const asteroidRadius = coreRadius * Math.pow(1/9, 1/3);
+        const asteroidRadius = coreRadius / 3;
 
-        // 创建标准12面体几何（DodecahedronGeometry是完全闭合的多面体）
-        // 细分0，保持标准的12面体形状，确保完全闭合
+        // 创建标准12面体（DodecahedronGeometry，细分0）
+        // 12面体是完全闭合的柏拉图立体，不会漏光
+        // 细分0 = 标准12面体，正好12个五边形面
         const geometry = new THREE.DodecahedronGeometry(asteroidRadius, 0);
 
-        // 重新计算法向量以确保正确的光照
+        // 添加轻微的非对称变形（不破坏闭合性）
+        // 变形幅度非常小：0.97-1.03倍，确保几何体完全闭合
+        const positions = geometry.attributes.position.array;
+        const vertexCount = positions.length / 3;
+        const seed = 42;
+        
+        for (let i = 0; i < vertexCount; i++) {
+            const x = positions[i * 3];
+            const y = positions[i * 3 + 1];
+            const z = positions[i * 3 + 2];
+            
+            const originalRadius = Math.sqrt(x*x + y*y + z*z);
+            
+            // 极轻微变形：0.97 - 1.03 倍
+            // 确保几何体完全闭合，不会漏光
+            const pseudoRandom = Math.sin(i * 123.456 + seed) * 0.5 + 0.5;
+            const distortion = 0.97 + pseudoRandom * 0.06;
+            
+            const newRadius = originalRadius * distortion;
+            const scale = newRadius / originalRadius;
+            
+            positions[i * 3] *= scale;
+            positions[i * 3 + 1] *= scale;
+            positions[i * 3 + 2] *= scale;
+        }
+        
+        // 重新计算法向量，确保光照正确
         geometry.computeVertexNormals();
 
-        // 创建材质（深褐色，受光照影响，背面有基础颜色）
-        // 使用MeshLambertMaterial配合自发光，让背面也有可见的颜色
+        // 创建材质（深褐色，与核心亮度匹配）
+        // 使用LambertMaterial，光照计算更简单，更易控制亮度
         const material = new THREE.MeshLambertMaterial({
-            color: 0x5c3a21,  // 更深的褐色（不是土黄色）
-            emissive: 0x2a1a10,  // 自发光：深褐色，让背面不那么暗
-            emissiveIntensity: 0.4
+            color: 0x6b5545,  // 中等深度的褐色（与核心亮度匹配）
+            emissive: 0x4a3525,  // 自发光：中等深度的褐色
+            emissiveIntensity: 0.3,  // 自发光强度适中
+            side: THREE.FrontSide  // 只渲染正面，12面体是完全闭合的
         });
 
         // 创建陨石网格
         asteroid = new THREE.Mesh(geometry, material);
         asteroid.name = 'asteroid';
 
-        // 计算公转轨道半径（离核心足够远）
-        const orbitRadius = coreRadius * 3.0;
+        // 计算公转轨道半径
+        // 让陨石在镜头前最多占1/3屏幕
+        const orbitRadius = coreRadius * 1.8;
+        
+        // 初始位置将在动画循环中设置到正确的公转平面上
         asteroid.position.set(orbitRadius, 0, 0);
-
-        // 让陨石初始朝向核心
-        asteroid.lookAt(corePlanet.position);
 
         scene.add(asteroid);
     }
@@ -488,17 +522,29 @@
             // 陨石公转
             if (asteroid) {
                 const coreRadius = corePlanet.geometry.parameters.radius;
-                const orbitRadius = coreRadius * 3.0;  // 与createAsteroid中保持一致
+                const orbitRadius = coreRadius * 1.8;  // 轨道半径
 
                 // 更新公转角度
                 asteroidOrbitAngle += asteroidOrbitSpeed;
 
-                // 计算新位置（在水平面上公转，垂直于核心自转轴）
-                // 核心自转轴是倾斜30度的X轴，我们需要公转轨迹垂直于这个轴
-                // 简化处理：在X-Z平面上公转，这样视觉上垂直于核心的倾斜轴
-                asteroid.position.x = orbitRadius * Math.cos(asteroidOrbitAngle);
-                asteroid.position.z = orbitRadius * Math.sin(asteroidOrbitAngle);
-                asteroid.position.y = 0;  // 保持在同一平面
+                // 核心自转轴方向：倾斜30度后的Y轴
+                // axis = (0, cosπ/6, sinπ/6) = (0, √3/2, 0.5)
+                // 公转平面需要垂直于这个自转轴
+                
+                // 定义公转平面上的两个正交单位向量u和v
+                // u = (1, 0, 0) - 正交于axis（因为axis.x=0）
+                // v = cross(axis, u) = (0, 0.5, -√3/2)
+                
+                const cosTheta = Math.cos(asteroidOrbitAngle);
+                const sinTheta = Math.sin(asteroidOrbitAngle);
+                
+                // 计算位置：orbitRadius * (cosθ * u + sinθ * v)
+                // u = (1, 0, 0), v = (0, 0.5, -√3/2)
+                const x = orbitRadius * (cosTheta * 1 + sinTheta * 0);
+                const y = orbitRadius * (cosTheta * 0 + sinTheta * 0.5);
+                const z = orbitRadius * (cosTheta * 0 + sinTheta * (-Math.sqrt(3)/2));
+                
+                asteroid.position.set(x, y, z);
 
                 // 让陨石始终面向核心
                 asteroid.lookAt(corePlanet.position);
